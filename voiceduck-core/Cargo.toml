@@ -1,0 +1,9 @@
+[package]
+name = "voiceduck-core"
+description = "Deterministic session ducking, trigger and recovery state machines"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

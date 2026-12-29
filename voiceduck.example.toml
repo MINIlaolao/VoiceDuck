@@ -1,0 +1,16 @@
+# One physical key. Use left_alt with the chord guard for a modifier.
+hotkey = "F8"
+mode = "hold_with_chord_guard"
+hold_ms = 140
+# Toggle mode only. Set e.g. 300 to require two distinct presses.
+double_tap_ms = 0
+
+# In duck_only mode this list selects the apps to quiet instead.
+target = "duck_all_except"
+apps = ["dictation-app.exe"]
+# Zero uses the mute bit. 15 keeps 15% of each app's own starting volume.
+duck_percent = 0
+fade_out_ms = 60
+fade_in_ms = 280
+curve = "ease_out"
+bluetooth_settle_ms = 650
