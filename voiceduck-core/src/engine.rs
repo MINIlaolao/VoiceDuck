@@ -320,6 +320,12 @@ impl Engine {
                     }
                 }
                 Err(e) => {
+                    // A partially applied operation must be reconciled before
+                    // this instance can participate in another gesture.
+                    t.phase = Phase::Restore;
+                    if active {
+                        self.skipped.insert(id);
+                    }
                     failure = Some(e);
                 } // ambiguous until next read
             }
