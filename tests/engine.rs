@@ -308,3 +308,94 @@ fn mixer_change_in_compare_window_cancels_ownership() {
     assert_eq!(r.audio.list[0].levels.volume, 0.123);
     assert!(r.audio.writes.is_empty() && r.store.0.is_empty());
 }
+
+#[test]
+fn disk_full_does_not_block_emergency_undo() {
+    let mut r = Rig::new(config());
+    r.at(0, DOWN);
+    let mut failing = FaultStore {
+        disk: r.store,
+        fail: 1,
+        saves: 0,
+    };
+    assert!(r.engine.restore(&mut r.audio, &mut failing).is_err());
+    assert_eq!(r.audio.list[0].levels, session(0).levels);
+    assert_eq!(failing.disk.0.len(), 1);
+    let count = r.audio.writes.len();
+    let mut retry = Engine::open(config(), &failing).unwrap();
+    retry.restore(&mut r.audio, &mut failing).unwrap();
+    assert_eq!(r.audio.writes.len(), count);
+    assert!(failing.disk.0.is_empty());
+}
+
+#[test]
+fn late_chord_bypasses_bluetooth_wait() {
+    let mut r = Rig::new(Config {
+        hold_ms: 100,
+        fade_in_ms: 500,
+        ..config()
+    });
+    r.audio.list[0].profile = Profile::HandsFree;
+    r.at(0, DOWN);
+    assert!(r.at(105, Input::Tick).muted);
+    assert_eq!(r.at(110, Input::Chord), session(0).levels);
+    assert!(r.store.0.is_empty());
+    assert!(!r.at(400, Input::Tick).muted);
+}
+
+#[test]
+fn late_route_switch_pauses_and_resumes_a_fade() {
+    let mut r = Rig::new(Config {
+        fade_in_ms: 100,
+        ..config()
+    });
+    r.audio.list[0].profile = Profile::Stereo;
+    r.at(0, DOWN);
+    r.at(1, Input::Up);
+    r.at(51, Input::Tick);
+    let partial = r.at(91, Input::Tick);
+    assert!(partial.volume > 0.0 && partial.volume < 0.8);
+    r.audio.list[0].profile = Profile::HandsFree;
+    assert_eq!(r.at(92, Input::Tick), partial);
+    assert_eq!(r.at(901, Input::Tick), partial);
+    r.audio.list[0].profile = Profile::Stereo;
+    assert_eq!(r.at(902, Input::Tick), partial);
+    assert_eq!(r.at(952, Input::Tick), partial);
+    assert_eq!(r.at(1052, Input::Tick), session(0).levels);
+}
+
+#[test]
+fn partial_backend_error_is_reconciled_on_the_next_frame() {
+    struct Partial(Session);
+    impl AudioBackend for Partial {
+        fn sessions(&mut self) -> io::Result<Vec<Session>> {
+            Ok(vec![self.0.clone()])
+        }
+        fn compare_write(&mut self, _: Id, expected: Levels, target: Levels) -> io::Result<bool> {
+            assert!(expected.muted && !target.muted);
+            self.0.levels.volume = target.volume;
+            Err(io::Error::other("device disconnected before unmute"))
+        }
+    }
+    let mut r = Rig::new(Config {
+        fade_in_ms: 150,
+        ..config()
+    });
+    r.at(0, DOWN);
+    let mut partial = Partial(r.audio.list[0].clone());
+    assert!(
+        r.engine
+            .step(
+                Input::Up,
+                &Time(3),
+                &mut r.routes,
+                &mut partial,
+                &mut r.store
+            )
+            .is_err()
+    );
+    assert!(r.store.0[0].pending.is_some());
+    r.audio.list[0] = partial.0;
+    assert_eq!(r.at(4, Input::Tick), session(0).levels);
+    assert!(r.store.0.is_empty());
+}

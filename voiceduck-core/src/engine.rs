@@ -89,11 +89,21 @@ impl Track {
                 (goal, t)
             }
             Phase::Release => {
+                let settle = cfg.bluetooth_settle_ms;
                 if changed || profile != self.profile {
+                    if self.fade_started.is_some()
+                        && profile != Profile::Other
+                        && settle != 0
+                        && elapsed < MAX_HANDS_FREE_MS + settle
+                    {
+                        // A late switch can interrupt a fade already in flight.
+                        // Resume from the current scalar, never from silence.
+                        self.from = self.record.last.audible();
+                        self.fade_started = None;
+                    }
                     self.stable_since = now;
                     self.profile = profile;
                 }
-                let settle = cfg.bluetooth_settle_ms;
                 if self.fade_started.is_none()
                     && profile != Profile::Other
                     && settle != 0
@@ -104,14 +114,9 @@ impl Track {
                     return self.record.last;
                 }
                 let started = *self.fade_started.get_or_insert(now);
-                let t = cfg.curve.progress(
-                    if profile == Profile::Other {
-                        elapsed
-                    } else {
-                        now.saturating_sub(started)
-                    },
-                    cfg.fade_in_ms,
-                );
+                let t = cfg
+                    .curve
+                    .progress(now.saturating_sub(started), cfg.fade_in_ms);
                 if t >= 1.0 {
                     return original;
                 }
@@ -192,6 +197,9 @@ impl Engine {
             self.skipped.clear();
             let phase = if self.active() {
                 Phase::Duck
+            } else if input == Input::Chord {
+                // A late shortcut cancels the gesture, including its route wait.
+                Phase::Restore
             } else {
                 Phase::Release
             };
@@ -243,6 +251,7 @@ impl Engine {
     ) -> io::Result<()> {
         let sessions = audio.sessions()?;
         let mut writes = Vec::new();
+        let mut needs_intent = false;
         let active = self.active();
         self.tracks.retain(|id, t| {
             if audio.expired(*id) {
@@ -288,15 +297,16 @@ impl Engine {
             }
             let target = track.target(&self.cfg, now, s.profile, changed);
             if target != s.levels {
+                needs_intent |= target != track.record.original;
                 writes.push((id, s.levels, target));
                 track.record.pending = Some(target);
             }
         }
 
-        // One write-ahead snapshot for the whole frame. No WASAPI writes
-        // until the replacement is durable. Roll back unissued intents on failure.
+        // New changes require a durable intent. Pure undo is idempotent under
+        // the existing journal, so a full disk cannot prevent emergency undo.
         if !writes.is_empty() {
-            if let Err(err) = self.save(store) {
+            if needs_intent && let Err(err) = self.save(store) {
                 for (id, ..) in &writes {
                     self.tracks.get_mut(id).unwrap().record.pending = None;
                 }

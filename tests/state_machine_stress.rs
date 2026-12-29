@@ -54,6 +54,8 @@ fn one_million_events() {
     let mut owned_restarts = 0u64;
     let mut user_edits = 0u64;
     let mut arrivals = 0u64;
+    let mut hands_free_to_stereo = 0u64;
+    let mut edits_while_owned = 0u64;
     for run in 0..RUNS {
         let cfg = Config {
             mode: match run % 3 {
@@ -90,6 +92,9 @@ fn one_million_events() {
             audio.writes.clear();
             audio.expired.clear();
             let before = engine.active();
+            if matches!(event, 8 | 9) && store.0.iter().any(|r| r.id == audio.list[i].id) {
+                edits_while_owned += 1;
+            }
             let mut input = Input::Tick;
             let crash = event == 13;
             match event {
@@ -128,6 +133,9 @@ fn one_million_events() {
                 11 | 12 => {
                     routes.0 = true;
                     let endpoint = audio.list[i].id.endpoint;
+                    if event == 12 && audio.list[i].profile == Profile::HandsFree {
+                        hands_free_to_stereo += 1;
+                    }
                     for s in &mut audio.list {
                         if s.id.endpoint == endpoint {
                             s.profile = if event == 11 {
@@ -218,6 +226,7 @@ fn one_million_events() {
     }
     assert_eq!(events.iter().sum::<u64>(), 1_000_000);
     assert!(owned_restarts > 1000 && arrivals > 1000 && writes > 10000);
+    assert!(hands_free_to_stereo > 1000 && edits_while_owned > 1000);
     println!(
         "seed={SEED:#x} events={} writes={writes} manual_edits={user_edits} mid_duck_arrivals={arrivals}",
         RUNS * STEPS
@@ -225,6 +234,10 @@ fn one_million_events() {
     println!(
         "restarts={} with_owned={owned_restarts} recovered_sessions={recovered}",
         events[13]
+    );
+    println!(
+        "edits_while_owned={edits_while_owned} default_swaps={} hands_free_to_stereo={hands_free_to_stereo}",
+        events[10]
     );
     println!("overshoots=0 manual_overwrites=0 unowned_writes=0 stuck_after_restart=0");
 }

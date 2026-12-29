@@ -13,7 +13,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use voiceduck_core::{AudioBackend, Clock, Config, Engine, Input, RecoveryStore};
+use voiceduck_core::{AudioBackend, Clock, Config, Engine, RecoveryStore};
 use windows::Win32::System::Threading::CREATE_NO_WINDOW;
 
 struct Timer(Instant);
@@ -122,10 +122,7 @@ pub fn listen(cfg: Config, key: u32) -> io::Result<()> {
         } else {
             25
         };
-        let input = listener
-            .events
-            .recv_timeout(Duration::from_millis(delay))
-            .unwrap_or(Input::Tick);
+        let input = listener.next(Duration::from_millis(delay));
         if let Err(e) = engine.step(input, &clock, &mut routes, &mut audio, &mut store) {
             if last_error.is_none_or(|t: Instant| t.elapsed().as_secs() >= 5) {
                 eprintln!("Audio update failed. Retrying. {e}");

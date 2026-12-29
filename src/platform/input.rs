@@ -8,6 +8,7 @@ use std::{
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
+    time::Duration,
 };
 use voiceduck_core::Input;
 use windows::{
@@ -82,7 +83,7 @@ unsafe extern "system" fn hook(code: i32, w: WPARAM, l: LPARAM) -> LRESULT {
 }
 
 pub struct Listener {
-    pub events: Receiver<Input>,
+    events: Receiver<Input>,
     thread_id: u32,
     worker: Option<JoinHandle<()>>,
 }
@@ -122,6 +123,21 @@ impl Listener {
     }
     pub fn stopped(&self) -> bool {
         STOP.load(Ordering::Acquire)
+    }
+
+    pub fn next(&self, timeout: Duration) -> Input {
+        if let Ok(event) = self.events.recv_timeout(timeout) {
+            return event;
+        }
+        // If a desktop change lost the key-up callback, fail toward release.
+        let key = KEY.load(Ordering::Acquire);
+        if DOWN.load(Ordering::Acquire)
+            && unsafe { GetAsyncKeyState(key as i32) } >= 0
+            && DOWN.swap(false, Ordering::AcqRel)
+        {
+            return Input::Up;
+        }
+        Input::Tick
     }
 }
 impl Drop for Listener {
